@@ -1,0 +1,9 @@
+.git
+.gitignore
+caremesh.db
+caremesh.db-shm
+caremesh.db-wal
+bin
+coverage.out
+.env
+.DS_Store
