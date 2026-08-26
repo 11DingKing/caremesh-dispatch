@@ -1,0 +1,7 @@
+/caremesh.db
+/caremesh.db-shm
+/caremesh.db-wal
+/bin/
+/.env
+/.DS_Store
+coverage.out
