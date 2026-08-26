@@ -404,6 +404,56 @@ func TestConcurrentAssignmentsPreserveSingleDeviceInvariant(t *testing.T) {
 	}
 }
 
+func (f fixture) executeRequest(t *testing.T, id string, start time.Time) domain.ServiceRequest {
+	t.Helper()
+	queued := f.queueRequest(t, id, start)
+	assignment := domain.Assignment{ID: "asn_" + id, RequestID: queued.ID, DeviceID: "dev_1", AssignedBy: f.dispatcher.UserID, WindowStart: queued.WindowStart, WindowEnd: queued.WindowEnd, Active: true, Version: 1, CreatedAt: f.now}
+	if _, err := f.store.AssignDevice(context.Background(), AssignParams{Assignment: assignment, Actor: f.dispatcher, RequestVersion: queued.Version, DeviceVersion: 1, RequestID: "http-assign", At: f.now}); err != nil {
+		t.Fatal(err)
+	}
+	assigned, err := f.store.RequestByID(context.Background(), queued.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arrived, err := f.store.TransitionRequest(context.Background(), TransitionParams{RequestID: id, Actor: f.dispatcher, ExpectedVersion: assigned.Version, To: domain.StatusArrived, Reason: "arrived", RequestIDHeader: "http-arrive", At: f.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	executing, err := f.store.TransitionRequest(context.Background(), TransitionParams{RequestID: id, Actor: f.dispatcher, ExpectedVersion: arrived.Version, To: domain.StatusExecuting, Reason: "executing", RequestIDHeader: "http-start", At: f.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return executing
+}
+
+func TestCompleteRequestEnqueuesNotificationInSameTransaction(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	executing := f.executeRequest(t, "req_complete_atomic", f.now.Add(time.Hour))
+	notification := domain.Job{Kind: domain.JobNotify, AggregateID: executing.ID, IdempotencyKey: "complete:" + executing.ID, Payload: `{"event":"completed"}`, Status: domain.JobPending, MaxAttempts: 5, AvailableAt: f.now, CreatedAt: f.now, UpdatedAt: f.now}
+	completed, err := f.store.CompleteRequest(ctx, TransitionParams{RequestID: executing.ID, Actor: f.dispatcher, ExpectedVersion: executing.Version, To: domain.StatusCompleted, Reason: "服务对象已安全到达目标区域", RequestIDHeader: "http-complete", At: f.now}, notification)
+	if err != nil {
+		t.Fatalf("complete=%v", err)
+	}
+	if completed.Status != domain.StatusCompleted || completed.Version != executing.Version+1 {
+		t.Fatalf("completed=%#v", completed)
+	}
+	device, err := f.store.DeviceByID(ctx, "dev_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.Status != domain.DeviceOnline {
+		t.Fatalf("device not released=%#v", device)
+	}
+	var jobCount int
+	if err := f.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM background_jobs WHERE aggregate_id=? AND kind='notify'`, executing.ID).Scan(&jobCount); err != nil {
+		t.Fatal(err)
+	}
+	if jobCount != 1 {
+		t.Fatalf("notification job count=%d", jobCount)
+	}
+}
+
 func TestJobClaimRetryCompleteAndRecovery(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

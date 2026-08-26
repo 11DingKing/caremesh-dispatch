@@ -206,14 +206,14 @@ func (s *Store) TransitionRequest(ctx context.Context, params TransitionParams) 
 }
 
 func (s *Store) CompleteRequest(ctx context.Context, params TransitionParams, notification domain.Job) (domain.ServiceRequest, error) {
-	updated, err := s.TransitionRequest(ctx, params)
-	if err != nil {
-		return domain.ServiceRequest{}, err
-	}
-	if err := s.EnqueueJob(ctx, notification); err != nil {
-		return domain.ServiceRequest{}, fmt.Errorf("enqueue completion notification: %w", err)
-	}
-	return updated, nil
+	// Fold the notification job into the transition transaction via CreateJob so
+	// the completion status, device release, and notification enqueue commit or
+	// roll back together. TransitionRequest already inserts CreateJob and releases
+	// the assignment inside the same transaction, avoiding a partial state where
+	// the request is marked completed and the device released but no notification
+	// is enqueued when the job write fails.
+	params.CreateJob = &notification
+	return s.TransitionRequest(ctx, params)
 }
 
 type RequestFilter struct {
