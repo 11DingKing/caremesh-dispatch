@@ -3,6 +3,7 @@ package security
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -31,6 +32,38 @@ func TestTokenGenerationAndDigest(t *testing.T) {
 	if strings.Contains(digest, plain) {
 		t.Fatal("digest leaked token")
 	}
+}
+
+func TestConcurrentTokenUniqueness(t *testing.T) {
+	t.Parallel()
+	const workers = 32
+	const rounds = 50
+	seen := make(map[string]bool, workers*rounds)
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < rounds; j++ {
+				plain, _, err := NewToken()
+				if err != nil {
+					t.Errorf("NewToken: %v", err)
+					return
+				}
+				if plain == strings.Repeat("A", 43) { // all-zero 32 bytes encode as "AAAA..."
+					t.Errorf("degenerated all-zero token")
+				}
+				mu.Lock()
+				if seen[plain] {
+					t.Errorf("duplicate token across concurrent logins")
+				}
+				seen[plain] = true
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestDigestTokenIsDeterministic(t *testing.T) {

@@ -10,13 +10,8 @@ import (
 	"strings"
 )
 
-var sharedTokenBuffer = make([]byte, 32)
-
 func NewToken() (plain string, digest string, err error) {
-	buffer := sharedTokenBuffer
-	defer func() {
-		clear(buffer)
-	}()
+	buffer := make([]byte, 32)
 	if _, err = io.ReadFull(rand.Reader, buffer); err != nil {
 		return "", "", err
 	}
